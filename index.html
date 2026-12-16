@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>RIFT BRAWL VR — WebXR Prototype</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080b16;color:#eef3ff;font-family:system-ui,Arial,sans-serif}
+  #hud{position:absolute;z-index:5;top:12px;left:12px;right:12px;display:flex;gap:8px;align-items:flex-start;justify-content:space-between;pointer-events:none}
+  .panel{background:rgba(8,13,30,.82);border:1px solid rgba(130,170,255,.3);border-radius:12px;padding:10px 12px;backdrop-filter:blur(8px);max-width:min(430px,65vw)}
+  #title{font-weight:900;letter-spacing:.12em;color:#9ee7ff}
+  #help{font-size:12px;line-height:1.4;color:#d0dcf4}
+  #status{font-size:12px;color:#a8f0cb}
+  #healthWrap{height:8px;background:#26314a;border-radius:9px;overflow:hidden;margin-top:7px}
+  #health{height:100%;width:100%;background:linear-gradient(90deg,#5ff0bd,#b5ff6d)}
+  #overlay{position:absolute;z-index:6;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,rgba(40,75,130,.35),rgba(4,7,16,.92));padding:24px;text-align:center}
+  #card{max-width:560px;background:rgba(9,15,33,.92);border:1px solid rgba(120,170,255,.35);border-radius:18px;padding:24px}
+  h1{margin:0 0 8px;font-size:clamp(26px,6vw,44px);letter-spacing:.08em}
+  p{color:#cfdbf2;line-height:1.5}
+  button{border:0;border-radius:12px;padding:13px 18px;font-size:16px;font-weight:800;background:#78e4ff;color:#07101d}
+  .small{font-size:12px;color:#aebbd5}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="panel">
+    <div id="title">RIFT BRAWL VR</div>
+    <div id="help">Punch: swing either controller into the training bot.<br>Power: press the controller trigger to launch a Rift Bolt.</div>
+    <div id="status">Desktop preview — enter VR when ready.</div>
+  </div>
+  <div class="panel" style="min-width:120px">
+    <div style="font-size:12px">TRAINING BOT</div>
+    <div id="healthText" style="font-size:20px;font-weight:900">100 / 100</div>
+    <div id="healthWrap"><div id="health"></div></div>
+  </div>
+</div>
+<div id="overlay">
+  <div id="card">
+    <h1>RIFT BRAWL</h1>
+    <p>A tiny first playable WebXR arena for Meta Quest Browser. Put on your headset, open this page over HTTPS, then choose <b>Enter VR</b>.</p>
+    <p>In VR, swing your controllers to punch. Press either controller trigger to fire an energy bolt. The glowing training bot can take damage and will recover after a short pause.</p>
+    <button id="start">START ARENA</button>
+    <p class="small">Prototype controls use tracked controller movement and trigger input. Guardian boundary and a clear play area are recommended.</p>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js';
+import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/webxr/VRButton.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x080d1d);
+scene.fog = new THREE.Fog(0x080d1d, 12, 34);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 80);
+camera.position.set(0, 1.65, 4.5);
+
+const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x9abfff, 0x171025, 1.7));
+const key = new THREE.DirectionalLight(0xffffff, 2.0);
+key.position.set(4,8,3); scene.add(key);
+
+const floor = new THREE.Mesh(new THREE.CylinderGeometry(8,8,.25,64), new THREE.MeshStandardMaterial({color:0x17223b,metalness:.35,roughness:.65}));
+floor.position.y=-.14; scene.add(floor);
+const grid = new THREE.GridHelper(16,32,0x38c9e8,0x34415f);
+grid.position.y=.001; scene.add(grid);
+
+const arenaRing = new THREE.Mesh(new THREE.TorusGeometry(5.4,.055,8,96), new THREE.MeshBasicMaterial({color:0x37d9ff}));
+arenaRing.rotation.x=Math.PI/2; arenaRing.position.y=.03; scene.add(arenaRing);
+
+for(let i=0;i<12;i++){
+  const a=i/12*Math.PI*2;
+  const pillar=new THREE.Mesh(new THREE.CylinderGeometry(.18,.28,2.8,8),new THREE.MeshStandardMaterial({color:0x293957,emissive:0x07172b,metalness:.5}));
+  pillar.position.set(Math.cos(a)*6,1.25,Math.sin(a)*6); scene.add(pillar);
+  const cap=new THREE.Mesh(new THREE.SphereGeometry(.22,12,8),new THREE.MeshBasicMaterial({color:0x55dcff}));
+  cap.position.set(Math.cos(a)*6,2.72,Math.sin(a)*6); scene.add(cap);
+}
+
+// Original training bot: stylized capsule body, glowing core and head.
+const bot = new THREE.Group();
+bot.position.set(0,0,-2.15);
+scene.add(bot);
+const botMat = new THREE.MeshStandardMaterial({color:0x6b4cff,metalness:.35,roughness:.3,emissive:0x24106b});
+const body = new THREE.Mesh(new THREE.CapsuleGeometry(.42,.75,6,12),botMat);
+body.position.y=1.05; bot.add(body);
+const head = new THREE.Mesh(new THREE.SphereGeometry(.32,20,16),new THREE.MeshStandardMaterial({color:0x9deeff,emissive:0x155a78,metalness:.25}));
+head.position.y=1.78; bot.add(head);
+const core = new THREE.Mesh(new THREE.SphereGeometry(.16,16,12),new THREE.MeshBasicMaterial({color:0x71f6ff}));
+core.position.set(0,1.08,.405); bot.add(core);
+const eyeMat = new THREE.MeshBasicMaterial({color:0x11152b});
+for(const x of [-.11,.11]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.045,10,8),eyeMat);eye.position.set(x,1.82,.275);bot.add(eye);}
+const botRing = new THREE.Mesh(new THREE.TorusGeometry(.55,.035,8,32),new THREE.MeshBasicMaterial({color:0x9b7cff}));
+botRing.rotation.x=Math.PI/2;botRing.position.y=.18;bot.add(botRing);
+
+const handMeshes=[];
+const controllers=[];
+const previousPositions=[];
+const lastPunch=[0,0];
+const lastTrigger=[false,false];
+const bolts=[];
+let botHealth=100, botDownUntil=0;
+const healthText=document.getElementById('healthText');
+const healthBar=document.getElementById('health');
+const status=document.getElementById('status');
+
+function updateHealth(){
+  healthText.textContent=`${Math.ceil(botHealth)} / 100`;
+  healthBar.style.width=`${botHealth}%`;
+}
+function damageBot(amount){
+  if(botDownUntil>performance.now()) return;
+  botHealth=Math.max(0,botHealth-amount); updateHealth();
+  bot.scale.set(1.08,.9,1.08);
+  setTimeout(()=>bot.scale.set(1,1,1),90);
+  if(botHealth<=0){
+    botDownUntil=performance.now()+2500;
+    status.textContent='BOT DEFEATED — recharging...';
+    setTimeout(()=>{botHealth=100;updateHealth();status.textContent='Bot recharged. Keep fighting!';},2500);
+  }
+}
+
+for(let i=0;i<2;i++){
+  const c=renderer.xr.getController(i);
+  scene.add(c); controllers.push(c);
+  const hand=new THREE.Mesh(new THREE.SphereGeometry(.105,16,12),new THREE.MeshStandardMaterial({color:i===0?0x55dfff:0xffb45e,emissive:i===0?0x073e55:0x542307,roughness:.35}));
+  c.add(hand); handMeshes.push(hand);
+  previousPositions.push(new THREE.Vector3());
+  c.addEventListener('connected',e=>{status.textContent='Controller connected. Swing to punch!';});
+  c.addEventListener('disconnected',()=>{status.textContent='Controller disconnected.';});
+  c.addEventListener('selectstart',()=>fireBolt(c));
+}
+
+const boltGeo=new THREE.SphereGeometry(.09,12,10);
+const boltMat=new THREE.MeshBasicMaterial({color:0x5ff7ff});
+function fireBolt(controller){
+  const p=new THREE.Vector3(), q=new THREE.Quaternion();
+  controller.getWorldPosition(p); controller.getWorldQuaternion(q);
+  const direction=new THREE.Vector3(0,0,-1).applyQuaternion(q).normalize();
+  const mesh=new THREE.Mesh(boltGeo,boltMat);
+  mesh.position.copy(p).addScaledVector(direction,.22);
+  scene.add(mesh);
+  bolts.push({mesh,velocity:direction.multiplyScalar(11),life:2.2});
+}
+function distancePointSegment(point,a,b){
+  const ab=b.clone().sub(a);
+  const t=THREE.MathUtils.clamp(point.clone().sub(a).dot(ab)/(ab.lengthSq()||1),0,1);
+  return point.distanceTo(a.clone().addScaledVector(ab,t));
+}
+
+const vrButton=VRButton.createButton(renderer);
+vrButton.style.position='absolute';vrButton.style.bottom='18px';vrButton.style.left='50%';vrButton.style.transform='translateX(-50%)';
+vrButton.style.padding='12px 18px';vrButton.style.borderRadius='12px';vrButton.style.border='0';vrButton.style.fontWeight='800';
+document.body.appendChild(vrButton);
+
+document.getElementById('start').addEventListener('click',()=>{
+  document.getElementById('overlay').style.display='none';
+  status.textContent='Arena ready. Select Enter VR to play in your headset.';
+});
+
+const clock=new THREE.Clock();
+function animate(){
+  const dt=Math.min(clock.getDelta(),.04);
+  const t=clock.elapsedTime;
+  bot.position.y=Math.sin(t*2)*.025;
+  bot.rotation.y=Math.sin(t*.7)*.14;
+  core.scale.setScalar(1+Math.sin(t*5)*.08);
+
+  for(let i=0;i<controllers.length;i++){
+    const c=controllers[i];
+    const p=new THREE.Vector3(); c.getWorldPosition(p);
+    const prev=previousPositions[i];
+    if(prev.lengthSq()>0){
+      const speed=p.distanceTo(prev)/Math.max(dt,.001);
+      const botCenter=bot.localToWorld(new THREE.Vector3(0,1.05,0));
+      if(speed>1.45 && performance.now()-lastPunch[i]>260 && distancePointSegment(botCenter,prev,p)<.62){
+        damageBot(12);lastPunch[i]=performance.now();
+        status.textContent='PUNCH HIT!'; 
+      }
+    }
+    prev.copy(p);
+
+    const gamepad=c.userData.gamepad;
+    // WebXR selectstart handles trigger on browsers that expose controller events.
+  }
+
+  for(let i=bolts.length-1;i>=0;i--){
+    const b=bolts[i];b.mesh.position.addScaledVector(b.velocity,dt);b.life-=dt;
+    const target=bot.localToWorld(new THREE.Vector3(0,1.15,0));
+    if(b.mesh.position.distanceTo(target)<.62){damageBot(22);b.life=0;status.textContent='RIFT BOLT HIT!';}
+    if(b.life<=0){scene.remove(b.mesh);bolts.splice(i,1);}
+  }
+
+  renderer.render(scene,camera);
+}
+renderer.setAnimationLoop(animate);
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
